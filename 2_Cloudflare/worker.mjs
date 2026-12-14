@@ -67,10 +67,10 @@ export function createHandler(payload = bundledPayload) {
           });
         }
         if (path === "/2.lua") return response(method === "HEAD" ? null : bytes);
-        return response("Not found", 404);
+        return response("FUCK YOU NIGAAA MAKE YOUR OWN YOU PEACE OF SHIT", 404);
       }
       if (method === "POST" && path === "/") {
-        if (await readForm(request) !== "2.lua") return response("Not found", 404);
+        if (await readForm(request) !== "2.lua") return response("FUCK YOU NIGAAA MAKE YOUR OWN YOU PEACE OF SHIT", 404);
         return response(bytes);
       }
       return response("Method not allowed", 405, {
