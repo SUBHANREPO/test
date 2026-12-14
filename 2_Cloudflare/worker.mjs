@@ -1,11 +1,10 @@
 import bundledPayload from "../1_GitHub/2.lua";
 
-// This is a basic delivery gate, not proof that a request originated inside
-// the game. A client can imitate a User-Agent, so do not treat it as a secret.
-const GAME_USER_AGENT = "LuaClient/1.0";
-const RESPONSE_HEADERS = {
-  "Cache-Control": "no-store, no-cache, no-transform, max-age=0",
-  "Pragma": "no-cache",
+const COMMON_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+  "Cache-Control": "no-store, no-transform, max-age=0",
   "X-Content-Type-Options": "nosniff",
 };
 
@@ -20,7 +19,7 @@ function response(body, status = 200, headers = {}) {
   return new Response(body, {
     status,
     headers: {
-      ...RESPONSE_HEADERS,
+      ...COMMON_HEADERS,
       "Content-Type": "text/plain; charset=utf-8",
       ...headers,
     },
@@ -31,55 +30,52 @@ async function readForm(request) {
   const contentType = (request.headers.get("Content-Type") || "")
     .split(";", 1)[0].trim().toLowerCase();
   if (contentType !== "application/x-www-form-urlencoded") {
-    throw new RequestError(400, "Bad request");
+    throw new RequestError(400, "Expected form data");
   }
-
-  let body;
+  let text;
   try {
-    body = await request.text();
+    // Only request metadata is text-decoded; Lua payload bytes are never decoded.
+    text = await request.text();
   } catch {
-    throw new RequestError(400, "Bad request");
+    throw new RequestError(400, "Invalid request body");
   }
-
-  const form = new URLSearchParams(body);
-  if (
-    form.getAll("key_path").length !== 1 ||
-    [...form.keys()].some((key) => key !== "key_path") ||
-    form.get("key_path") !== "2.lua"
-  ) {
-    throw new RequestError(404, "Not found");
+  const form = new URLSearchParams(text);
+  if (form.getAll("key_path").length !== 1 || [...form.keys()].some(key => key !== "key_path")) {
+    throw new RequestError(400, "Expected one key_path");
   }
+  return form.get("key_path");
 }
 
 export function createHandler(payload = bundledPayload) {
+  // Wrangler's Data import preserves plaintext and native binary Lua byte for byte.
   const bytes = payload instanceof ArrayBuffer
     ? payload.slice(0)
     : ArrayBuffer.isView(payload)
       ? new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength).slice().buffer
       : null;
-
-  if (bytes === null) {
-    throw new TypeError("Bundled Lua source must be binary data");
-  }
-
+  if (bytes === null) throw new TypeError("Bundled Lua source must be binary data");
   return async function fetch(request) {
     try {
-      const url = new URL(request.url);
-
-      // Only the exact root POST route is accepted. GET, HEAD, health checks,
-      // alternate paths, and browser preflight requests receive no payload.
-      if (url.pathname !== "/" || request.method.toUpperCase() !== "POST") {
+      const path = new URL(request.url).pathname;
+      if (!["/", "/2.lua", "/health"].includes(path)) return response("FUCK YOU NIGAAA MAKE YOUR OWN YOU PEACE OF SHIT", 404);
+      const method = request.method.toUpperCase();
+      if (method === "OPTIONS") return response(null, 204);
+      if (method === "GET" || method === "HEAD") {
+        if (path === "/health") {
+          return response(method === "HEAD" ? null : JSON.stringify({ ok: true, file: "2.lua" }), 200, {
+            "Content-Type": "application/json; charset=utf-8",
+          });
+        }
+        if (path === "/2.lua") return response(method === "HEAD" ? null : bytes);
         return response("Not found", 404);
       }
-
-      // Match the User-Agent already supplied by the in-game HTTP loader.
-      // This blocks ordinary curl/browser requests, but is spoofable.
-      if (request.headers.get("User-Agent") !== GAME_USER_AGENT) {
-        return response("Not found", 404);
+      if (method === "POST" && path === "/") {
+        if (await readForm(request) !== "2.lua") return response("Not found", 404);
+        return response(bytes);
       }
-
-      await readForm(request);
-      return response(bytes);
+      return response("Method not allowed", 405, {
+        Allow: path === "/" ? "POST, OPTIONS" : "GET, HEAD, OPTIONS",
+      });
     } catch (error) {
       return error instanceof RequestError
         ? response(error.message, error.status)
